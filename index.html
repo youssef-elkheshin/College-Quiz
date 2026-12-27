@@ -121,6 +121,22 @@
             <!-- Topic Sub-Tabs Grid -->
             <div id="topic-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-7"></div>
 
+            <!-- Shared leaderboard + visits -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">
+                <div class="md:col-span-2 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-5">
+                    <div class="flex items-center justify-between gap-2 mb-3">
+                        <h3 class="font-extrabold text-lg"><i class="fa-solid fa-trophy text-amber-500 ml-2"></i>لوحة المتصدرين</h3>
+                        <button id="refresh-leaderboard" class="text-xs font-bold text-indigo-600 dark:text-indigo-400">تحديث</button>
+                    </div>
+                    <div id="leaderboard-list" class="space-y-2 text-sm text-slate-500 dark:text-slate-400">سيظهر ترتيب الطلاب هنا بعد إعداد قاعدة البيانات.</div>
+                </div>
+                <div class="bg-gradient-to-br from-indigo-600 to-cyan-600 rounded-2xl p-5 text-white flex flex-col justify-center">
+                    <div class="text-sm opacity-90"><i class="fa-solid fa-eye ml-1"></i> زيارات المنصة</div>
+                    <div id="visit-count" class="text-4xl font-extrabold mt-2">—</div>
+                    <div id="backend-status" class="text-xs opacity-80 mt-2">بانتظار إعداد قاعدة البيانات</div>
+                </div>
+            </div>
+
             <!-- Quiz Settings Card -->
             <div class="bg-white dark:bg-slate-800 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-700 p-5 sm:p-8">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-5 pb-4 border-b border-slate-100 dark:border-slate-700">
@@ -169,6 +185,14 @@
                     <span>عدد الأسئلة في هذا الاختبار:</span>
                     <span id="available-count" class="text-indigo-600 dark:text-indigo-400 font-extrabold text-base">334</span>
                     <span>سؤال</span>
+                </div>
+
+                <div class="mb-4">
+                    <label for="student-name" class="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">
+                        <i class="fa-solid fa-user text-indigo-500 ml-1"></i> اسمك الذي سيظهر في لوحة المتصدرين
+                    </label>
+                    <input id="student-name" maxlength="32" autocomplete="name" placeholder="اكتب اسمك" class="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-indigo-500 outline-none text-sm">
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">سيتم حفظ أفضل نتيجة باسمك على هذا المتصفح.</p>
                 </div>
 
                 <button id="start-btn" class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-700 hover:to-cyan-700 text-white font-bold text-lg shadow-lg shadow-indigo-500/30 transition transform active:scale-[0.98] flex items-center justify-center gap-2">
@@ -333,8 +357,93 @@
         <span>المنصة الشاملة للبرمجة الهيكلية و C++ — 334 سؤال كامل</span>
     </footer>
 
+    <!-- Supabase client (configure URL + anon key in the script below) -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
     <!-- Complete Question Bank (334 Questions Verbatim with Bilingual Explanations) -->
     <script>
+        // إعداد Supabase: ضع Project URL و anon/public key من إعدادات مشروعك.
+        // لا تضع Service Role Key هنا مطلقاً.
+        const SUPABASE_URL = 'https://emnfiriposovumxvpwqw.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_3KSnG7F89FHfDKOBoXbY3Q_kaUaRVqo';
+        const supabaseReady = window.supabase &&
+            SUPABASE_URL.startsWith('https://') &&
+            SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY';
+        const db = supabaseReady ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+        const PLAYER_ID_KEY = 'ye_cpp_player_id';
+        const PLAYER_NAME_KEY = 'ye_cpp_player_name';
+        let currentStudentName = localStorage.getItem(PLAYER_NAME_KEY) || '';
+        let currentRunIsFullQuiz = false;
+
+        function getPlayerId() {
+            let id = localStorage.getItem(PLAYER_ID_KEY);
+            if (!id) {
+                id = (crypto.randomUUID ? crypto.randomUUID() :
+                    'xxxxxxxxyxxx4xxxyxxxyxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                        const r = Math.random() * 16 | 0;
+                        return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+                    }));
+                localStorage.setItem(PLAYER_ID_KEY, id);
+            }
+            return id;
+        }
+
+        async function loadLeaderboard() {
+            const box = document.getElementById('leaderboard-list');
+            if (!db) {
+                box.textContent = 'لوحة المتصدرين ستعمل بعد ربط Supabase وإعداد الجداول.';
+                document.getElementById('backend-status').textContent = 'قاعدة البيانات غير مربوطة بعد';
+                return;
+            }
+            const { data, error } = await db.rpc('get_quiz_leaderboard');
+            if (error) {
+                box.textContent = 'تعذر تحميل الترتيب. تأكد من تنفيذ SQL وإعداد صلاحيات قاعدة البيانات.';
+                return;
+            }
+            box.innerHTML = '';
+            if (!data || !data.length) {
+                box.textContent = 'لا توجد نتائج حتى الآن. كن أول المتصدرين!';
+                return;
+            }
+            data.forEach((item, index) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between gap-3 rounded-xl px-3 py-2 bg-slate-50 dark:bg-slate-900';
+                const name = document.createElement('span');
+                name.className = 'font-bold truncate';
+                name.textContent = `${index + 1}. ${item.student_name}`;
+                const score = document.createElement('span');
+                score.className = 'font-extrabold text-indigo-600 dark:text-indigo-400';
+                score.textContent = `${item.best_score}%`;
+                row.append(name, score);
+                box.appendChild(row);
+            });
+            document.getElementById('backend-status').textContent = 'متصل';
+        }
+
+        async function loadVisitCount() {
+            if (!db) return;
+            const { data, error } = await db.rpc('count_quiz_visit');
+            if (!error && data !== null) {
+                document.getElementById('visit-count').textContent = Number(data).toLocaleString('en-US');
+            }
+        }
+
+        async function submitQuizResult(score, totalQuestions) {
+            if (!db || !currentStudentName) return;
+            const { error } = await db.rpc('submit_quiz_result', {
+                p_player_id: getPlayerId(),
+                p_student_name: currentStudentName,
+                p_score: score,
+                p_total_questions: totalQuestions
+            });
+            if (error) {
+                console.error('Could not submit leaderboard result:', error);
+                document.getElementById('result-message').textContent += ' (لم يتم رفع النتيجة إلى لوحة المتصدرين؛ تحقق من الاتصال.)';
+            } else {
+                loadLeaderboard();
+            }
+        }
+
         const SOURCES = [
             { id: 'grand', labelAr: 'الشامل الكامل (334)', labelEn: 'All 3 Sources', icon: 'fa-trophy', color: 'from-indigo-600 to-cyan-600', count: 334 },
             { id: 'lectures', labelAr: 'المحاضرات (210)', labelEn: '7 Lectures PDF', icon: 'fa-book-open', color: 'from-blue-600 to-indigo-600', count: 210 },
@@ -2989,7 +3098,21 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
-        startBtn.addEventListener('click', () => startQuiz());
+        const studentNameInput = document.getElementById('student-name');
+        studentNameInput.value = currentStudentName;
+        startBtn.addEventListener('click', () => {
+            const name = studentNameInput.value.trim().replace(/\\s+/g, ' ');
+            if (name.length < 2) {
+                studentNameInput.focus();
+                alert('من فضلك اكتب اسمك (حرفين على الأقل) قبل بدء الاختبار.');
+                return;
+            }
+            currentStudentName = name.slice(0, 32);
+            localStorage.setItem(PLAYER_NAME_KEY, currentStudentName);
+            currentRunIsFullQuiz = true;
+            startQuiz();
+        });
+        document.getElementById('refresh-leaderboard').addEventListener('click', loadLeaderboard);
 
         function goHome() {
             quizScreen.classList.add('hidden');
@@ -3152,7 +3275,9 @@
             const percentage = Math.round((correct / total) * 100);
             if (activeQuestions.length === getBaseQuestions().length) {
                 saveHighScore(selectedTopicId, percentage);
+                if (currentRunIsFullQuiz) submitQuizResult(percentage, total);
             }
+            currentRunIsFullQuiz = false;
 
             document.getElementById('final-percentage').textContent = `${percentage}%`;
             document.getElementById('final-correct').textContent = correct;
@@ -3183,7 +3308,7 @@
 
             if (wrongQuestionsList.length > 0) {
                 retryWrongBtn.classList.remove('hidden');
-                retryWrongBtn.onclick = () => startQuiz(wrongQuestionsList);
+                retryWrongBtn.onclick = () => { currentRunIsFullQuiz = false; startQuiz(wrongQuestionsList); };
             } else {
                 retryWrongBtn.classList.add('hidden');
             }
@@ -3257,6 +3382,8 @@
         renderSourceTabs();
         renderTopicCards();
         updateTopicSettings();
+        loadLeaderboard();
+        loadVisitCount();
     </script>
 </body>
 </html>
